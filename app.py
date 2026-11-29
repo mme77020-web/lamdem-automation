@@ -170,7 +170,7 @@ def solve_lesson_video(driver, By, owner_username, student_user):
     return False
 
 def find_available_lesson(driver, By, blacklist, skip_presentations):
-    """מחפש שיעור פתוח שאינו מצגת למידה ואינו בבלקליסט מבלי להשבית את הלוג"""
+    """מחפש שיעור פתוח שאינו מצגת למידה ואינו בבלקליסט"""
     items = driver.find_elements(By.TAG_NAME, "mat-list-item")
     for item in items:
         try:
@@ -182,7 +182,6 @@ def find_available_lesson(driver, By, blacklist, skip_presentations):
                 lines = [line.strip() for line in full_text.split('\n') if line.strip() and "play_circle" not in line]
                 clean_name = lines[0] if lines else "Lesson"
 
-                # דילוג שקט על מצגות למידה (כמו שיעורים שסומנו) מבלי להוסיף ללוג
                 if skip_presentations and "מצגת למידה" in full_text:
                     continue
 
@@ -192,22 +191,29 @@ def find_available_lesson(driver, By, blacklist, skip_presentations):
             continue
     return None, "Unknown"
 
-def open_next_closed_section(driver, By, owner_username, student_user):
-    """מוצא את הנושא הסגור הבא בדף ופותח אותו בלחיצה"""
+def open_next_closed_section(driver, By, tried_sections, owner_username, student_user):
+    """מוצא את הנושא הסגור הבא שעוד לא נבדק ופותח אותו בלחיצה אחת"""
     headers = driver.find_elements(
         By.CSS_SELECTOR,
         "mat-expansion-panel-header[aria-expanded='false'], "
-        "mat-expansion-panel:not(.mat-expanded) mat-expansion-panel-header, "
-        "[aria-expanded='false']"
+        "mat-expansion-panel:not(.mat-expanded) mat-expansion-panel-header"
     )
     for h in headers:
         try:
             if not h.is_displayed():
                 continue
+            aria_exp = (h.get_attribute("aria-expanded") or "").lower()
+            if aria_exp == "true":
+                continue
+
             raw_text = h.text.strip()
             lines = [line.strip() for line in raw_text.split('\n') if line.strip()]
             section_title = lines[0] if lines else "נושא הבא"
-            
+
+            if section_title in tried_sections:
+                continue
+
+            tried_sections.add(section_title)
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", h)
             time.sleep(1)
             driver.execute_script("arguments[0].click();", h)
@@ -278,17 +284,21 @@ def run_single_student(student_user, student_pass, num_videos, owner_username, s
             time.sleep(12)
             course_url = driver.current_url
             blacklist = []
+            tried_sections = set()
 
             for i in range(num_videos):
                 driver.get(course_url)
                 time.sleep(8)
+                tried_sections.clear()
                 
-                # 1. חיפוש שיעור פתוח (הדילוג על מצגות מתבצע שקט ברקע)
+                # 1. חיפוש שיעור פתוח בנושאים שכבר פתוחים
                 target, lesson_name = find_available_lesson(driver, By, blacklist, skip_presentations)
                 
-                # 2. אם אין שיעורים בנושא הנוכחי, פותחים את הנושא הסגור הבא
-                while not target:
-                    opened_next = open_next_closed_section(driver, By, owner_username, student_user)
+                # 2. פתיחת נושאים סגורים שעוד לא נבדקו (עד 15 ניסיונות למניעת לולאות)
+                section_attempts = 0
+                while not target and section_attempts < 15:
+                    section_attempts += 1
+                    opened_next = open_next_closed_section(driver, By, tried_sections, owner_username, student_user)
                     if not opened_next:
                         break
                     target, lesson_name = find_available_lesson(driver, By, blacklist, skip_presentations)
